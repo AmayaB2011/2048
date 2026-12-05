@@ -11,6 +11,8 @@ let startingY;
 document.getElementById('best').innerText = best;
 let prevCenters = new Map();
 let slideAnims = new WeakMap();
+let pendingShows = new Set();
+let activeGhosts = new Set();
 
 function centerOf(el) {
     const r = el.getBoundingClientRect();
@@ -18,6 +20,7 @@ function centerOf(el) {
 }
 
 function snapshotTiles() {
+    settleAnimations();
     prevCenters = new Map();
     document.querySelectorAll('#board .tile').forEach(tile => {
         prevCenters.set(tile, centerOf(tile));
@@ -57,7 +60,11 @@ function slideGhost(tile, toPlace) {
         [{transform: `translate(${dx}px, ${dy}px)`}, {transform: 'translate(0, 0)'}],
         {duration: 120, easing: 'ease-in-out'}
     );
-    anim.onfinish = () => ghost.remove();
+    activeGhosts.add(ghost);
+    anim.onfinish = () => {
+        ghost.remove();
+        activeGhosts.delete(ghost);
+    };
 }
 
 function showAfterSlide(tile, animationClass, delay) {
@@ -68,10 +75,27 @@ function showAfterSlide(tile, animationClass, delay) {
     };
     if (delay) {
         tile.style.visibility = 'hidden';
-        setTimeout(run, delay);
+        const pending = {tile};
+        pending.timer = setTimeout(() => {
+            pendingShows.delete(pending);
+            run();
+        }, delay);
+        pendingShows.add(pending);
     } else {
         run();
     }
+}
+
+// If a key is pressed while the previous move is still animating, fast-forward
+// everything that was waiting on that animation so the new move starts cleanly.
+function settleAnimations() {
+    pendingShows.forEach(p => {
+        clearTimeout(p.timer);
+        p.tile.style.visibility = '';
+    });
+    pendingShows.clear();
+    activeGhosts.forEach(g => g.remove());
+    activeGhosts.clear();
 }
 
 for (let i = 0; i < 16; i++) {
