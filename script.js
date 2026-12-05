@@ -1,7 +1,6 @@
 document.getElementById('board').style.width = `${document.getElementById('board').offsetHeight}px`;
 document.getElementById('top').style.width = `${document.getElementById('board').offsetWidth}px`;
 let board = ['', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''];
-let startingNumbers = [2, 4];
 let colours = ['#63E6BE', '#FFDC54', '#FFB6B9', '#FF9CEE', '#FFA756', '#FF6F61', '#FF61E6', '#4D96FF', '#845EC2', '#00C2A8', '#2C2C54'];
 let tileHeight = `${document.getElementById('board').offsetHeight / 4 - 10}px`;
 let tileWidth = `${document.getElementById('board').offsetWidth / 4 - 10}px`;
@@ -9,8 +8,71 @@ let best = localStorage.getItem("best") || 0;
 let score = 0;
 let startingX;
 let startingY;
-let slideTime = 200;
 document.getElementById('best').innerText = best;
+let prevCenters = new Map();
+let slideAnims = new WeakMap();
+
+function centerOf(el) {
+    const r = el.getBoundingClientRect();
+    return {x: r.left + r.width / 2, y: r.top + r.height / 2};
+}
+
+function snapshotTiles() {
+    prevCenters = new Map();
+    document.querySelectorAll('#board .tile').forEach(tile => {
+        prevCenters.set(tile, centerOf(tile));
+    });
+}
+
+function animateMoves() {
+    document.querySelectorAll('#board .tile').forEach(tile => {
+        let from = prevCenters.get(tile);
+        if (!from) return;
+        if (slideAnims.has(tile)) slideAnims.get(tile).cancel();
+        let to = centerOf(tile);
+        let dx = from.x - to.x;
+        let dy = from.y - to.y;
+        if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+
+        let anim = tile.animate([{transform: `translate(${dx}px, ${dy}px)`}, {transform: 'translate(0, 0)'}], {duration: 120, easing: 'ease-in-out'});
+        slideAnims.set(tile, anim);
+    });
+}
+
+function slideGhost(tile, toPlace) {
+    const from = prevCenters.get(tile);
+    if (!from) return;
+    const dest = document.getElementById(`place${toPlace}`).getBoundingClientRect();
+    const ghost = tile.cloneNode(true);
+    ghost.className = 'tile';
+    ghost.style.position = 'fixed';
+    ghost.style.left = `${dest.left}px`;
+    ghost.style.top = `${dest.top}px`;
+    ghost.style.zIndex = 50;
+    ghost.style.pointerEvents = 'none';
+    document.body.appendChild(ghost);
+    const dx = from.x - (dest.left + dest.width / 2);
+    const dy = from.y - (dest.top + dest.height / 2);
+    const anim = ghost.animate(
+        [{transform: `translate(${dx}px, ${dy}px)`}, {transform: 'translate(0, 0)'}],
+        {duration: 120, easing: 'ease-in-out'}
+    );
+    anim.onfinish = () => ghost.remove();
+}
+
+function showAfterSlide(tile, animationClass, delay) {
+    const run = () => {
+        tile.style.visibility = '';
+        tile.classList.add(animationClass);
+        setTimeout(() => tile.classList.remove(animationClass), 200);
+    };
+    if (delay) {
+        tile.style.visibility = 'hidden';
+        setTimeout(run, delay);
+    } else {
+        run();
+    }
+}
 
 for (let i = 0; i < 16; i++) {
     let newPlace = document.createElement('div');
@@ -21,12 +83,11 @@ for (let i = 0; i < 16; i++) {
     document.getElementById('board').appendChild(newPlace);
 }
 
-function createNewTile(number = startingNumbers[Math.floor(Math.random() * startingNumbers.length)]) {
+function createNewTile(delay = 0) {
     if (board.includes('')) {
         let newTile = document.createElement('div');
-        newTile.classList.add('grow');
         newTile.classList.add('tile');
-        let size = number;
+        let size = [2, 4][Math.floor(Math.random() * 2)];
         let baseSize = document.getElementById('board').offsetWidth / 6.5;
         if (size >= 128 && size < 1024) {
             newTile.style.fontSize = `${baseSize * 0.7}px`;
@@ -56,17 +117,20 @@ function createNewTile(number = startingNumbers[Math.floor(Math.random() * start
         board[place] = `${size}`;
         newTile.classList.add(place);
         document.getElementById(`place${place}`).appendChild(newTile);
-        setTimeout(() => {
-            newTile.classList.remove('grow');
-        }, 200);
+        showAfterSlide(newTile, 'grow', delay);
     }
 }
 createNewTile();
 createNewTile();
 
 function combine(i1, i2) {
+    let tile1 = document.getElementsByClassName(i1)[0];
+    let tile2 = document.getElementsByClassName(i2)[0];
+    slideGhost(tile1, i1);
+    slideGhost(tile2, i1);
+
     let newTile = document.createElement('div');
-    let size = document.getElementById(`place${i1}`).children[0].innerText * 2;
+    let size = Number(tile1.innerText) * 2;
     board[i1] = `${size}`;
     board[i2] = '';
     newTile.classList.add('tile');
@@ -93,24 +157,21 @@ function combine(i1, i2) {
         }
     }
     document.getElementById(`place${i1}`).appendChild(newTile);
-    newTile.classList.add('pop');
     document.getElementById(`place${i1}`).children[0].remove();
     document.getElementById(`place${i2}`).children[0].remove();
     newTile.style.backgroundColor = colours[colourPlace];
     newTile.innerText = size;
     score = score + size / 2;
     document.getElementById('scoreText').innerText = score;
+    showAfterSlide(newTile, 'pop', 120);
     document.getElementById('scoreText').classList.add('addscore');
-    setTimeout(() => {
-        newTile.classList.remove('pop');
-    }, 200);
     setTimeout(() => {
         document.getElementById('scoreText').classList.remove('addscore');
     }, 300);
 }
 
 function left() {
-    let beforeBoard = [...board];
+    snapshotTiles();
     let hasMoved = false;
     function moveLeft(place) {
         for (let i = 0; i < board.length; i++) {
@@ -146,14 +207,14 @@ function left() {
         }
     }
     if (hasMoved == true) {
-        slide(beforeBoard, board);
-        createNewTile();
+        createNewTile(120);
         checkForGameOver();
     }
+    animateMoves();
 }
 
 function right() {
-    let beforeBoard = [...board];
+    snapshotTiles();
     let hasMoved = false;
     function moveRight(place) {
         for (let i = board.length - 1; i >= 0; i--) {
@@ -189,14 +250,14 @@ function right() {
         }
     }
     if (hasMoved == true) {
-        slide(beforeBoard, board);
-        createNewTile();
+        createNewTile(120);
         checkForGameOver();
     }
+    animateMoves();
 }
 
 function up() {
-    let beforeBoard = [...board];
+    snapshotTiles();
     let hasMoved = false;
     function moveUp(place) {
         for (let i = 0; i < board.length; i++) {
@@ -232,14 +293,14 @@ function up() {
         }
     }
     if (hasMoved == true) {
-        slide(beforeBoard, board);
-        createNewTile();
+        createNewTile(120);
         checkForGameOver();
     }
+    animateMoves();
 }
 
 function down() {
-    let beforeBoard = [...board];
+    snapshotTiles();
     let hasMoved = false;
     function moveDown(place) {
         for (let i = board.length - 1; i >= 0; i--) {
@@ -275,29 +336,23 @@ function down() {
         }
     }
     if (hasMoved == true) {
-        slide(beforeBoard, board);
-        createNewTile();
+        createNewTile(120);
         checkForGameOver();
     }
+    animateMoves();
 }
 
 document.addEventListener('keydown', e => {
-    if (e.key === 'ArrowLeft') {  
+    if (e.key === 'ArrowLeft') {
         left();
-    }
-    else if (e.key === 'ArrowRight') {
+    } else if (e.key === 'ArrowRight') {
         right();
-    }
-    else if (e.key === 'ArrowUp') {
+    } else if (e.key === 'ArrowUp') {
         up();
-    }
-    else if (e.key === 'ArrowDown') {
+    } else if (e.key === 'ArrowDown') {
         down();
     }
-
-    if (document.getElementById('cover').style.opacity > 0 && e.key === ' ') {
-        newGame();
-    }
+    if (document.getElementById('cover').style.opacity > 0 && e.key === ' ') newGame();
 });
 
 window.addEventListener('touchstart', e => {
@@ -330,38 +385,6 @@ function move(item, moveTo) {
     board[item] = '';
     tile.classList.add(moveTo);
     tile.classList.remove(item);
-}
-
-function slide(beforeBoard, afterBoard) {
-    let allFrom = [];
-    let allTo = [];
-    for (let i = 0; i < afterBoard.length; i++) {
-        if (beforeBoard[i] !== afterBoard[i]) {
-            if (beforeBoard[i] !== '') {
-                allFrom.push(i);
-            }
-            if (afterBoard[i] !== '') {
-                allTo.push(i);
-                if (document.getElementById(`place${i}`).children[0].classList.contains('new')) {
-                    allTo.push(i);
-                    document.getElementById(`place${i}`).children[0].classList.remove('new');
-                }
-            }
-        }
-    }
-    // for (let i = 0; i < allTo.length; i++) {
-    //     if (allFrom[i] !== allTo[i]) {
-    //         console.log(`From: ${allFrom[i]} To: ${allTo[i]}`);
-    //         let tile = document.getElementById(`place${allTo[i]}`).children[0];
-    //         tile.style.left = document.getElementById(`place${allFrom[i]}`).offsetLeft + 'px';
-    //         tile.style.top = document.getElementById(`place${allFrom[i]}`).offsetTop + 'px';
-    //         tile.style.transition = `left ${slideTime / 1000}s ease, top ${slideTime / 1000}s ease`;
-    //         requestAnimationFrame(() => {
-    //             tile.style.left = document.getElementById(`place${allTo[i]}`).offsetLeft + 'px';
-    //             tile.style.top = document.getElementById(`place${allTo[i]}`).offsetTop + 'px';
-    //         });
-    //     }
-    // }
 }
 
 function newGame(gameOver) {
@@ -406,9 +429,3 @@ function checkForGameOver() {
         }
     }
 }
-
-document.addEventListener('keydown', function(event) {
-    if (event.key >= '1' && event.key <= '9') {
-        createNewTile([8, 16, 32, 64, 128, 256, 512, 1024, 2048][event.key - 1]);
-    }
-});
